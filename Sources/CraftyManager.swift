@@ -46,6 +46,15 @@ final class CraftyManager: NSObject, ObservableObject {
     @Published var useHours: Int?
     @Published var useMinutes: Int?
     @Published var lastError: String?
+    @Published var found: [FoundDevice] = []
+
+    struct FoundDevice: Identifiable, Equatable {
+        let id: UUID
+        var name: String
+        var rssi: Int
+        var likely: Bool
+    }
+    private var seen: [UUID: CBPeripheral] = [:]
 
     static let minTemp = 40.0
     static let maxTemp = 210.0
@@ -85,14 +94,30 @@ final class CraftyManager: NSObject, ObservableObject {
     func scan() {
         guard central.state == .poweredOn else { return }
         state = .scanning
+        found = []
+        seen = [:]
         central.scanForPeripherals(withServices: nil,
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-        after(20) { [weak self] in
+        after(30) { [weak self] in
             guard let self, self.state == .scanning else { return }
             self.central.stopScan()
             self.state = .idle
-            self.lastError = "CRAFTY+ nenalezen. Zapněte vaporizér a zkuste to znovu."
+            if self.found.isEmpty {
+                self.lastError = "Nenalezeno žádné zařízení. Zapněte vaporizér a odpojte ho od počítače."
+            }
         }
+    }
+
+    func stopScan() {
+        central.stopScan()
+        if state == .scanning { state = .idle }
+    }
+
+    /// Ruční výběr zařízení ze seznamu
+    func connect(to id: UUID) {
+        guard let p = seen[id] else { return }
+        central.stopScan()
+        startConnecting(p)
     }
 
     func disconnect() {
@@ -238,15 +263,34 @@ extension CraftyManager: CBCentralManagerDelegate {
         let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let name = (advName ?? peripheral.name ?? "").uppercased()
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
-        let isCrafty = name.contains("CRAFTY")
-            || services.contains(CraftyUUID.service1)
+        let serviceMatch = services.contains(CraftyUUID.service1)
             || services.contains(CraftyUUID.service2)
             || services.contains(CraftyUUID.service3)
-        guard isCrafty else { return }
+        // CRAFTY+ se hlásí jako "STORZ&BICKEL", starší jako "S&B CRAFTY"
+        let nameMatch = name.contains("CRAFTY") || name.contains("STORZ")
+            || name.contains("BICKEL") || name.hasPrefix("S&B")
+        let likely = serviceMatch || nameMatch
+        let displayName = advName ?? peripheral.name ?? ""
+        let rssi = RSSI.intValue
         MainActor.assumeIsolated {
             guard state == .scanning else { return }
-            central.stopScan()
-            startConnecting(peripheral)
+            seen[peripheral.identifier] = peripheral
+            // Do seznamu jen zařízení s názvem (nebo pravděpodobný vaporizér)
+            guard likely || !displayName.isEmpty else { return }
+            let item = FoundDevice(id: peripheral.identifier,
+                                   name: displayName.isEmpty ? "Neznámé zařízení" : displayName,
+                                   rssi: rssi, likely: likely)
+            if let i = found.firstIndex(where: { $0.id == item.id }) {
+                found[i] = item
+            } else {
+                found.append(item)
+            }
+            found.sort { ($0.likely ? 1 : 0, $0.rssi) > ($1.likely ? 1 : 0, $1.rssi) }
+            // Jediný pravděpodobný vaporizér -> připojit automaticky
+            if likely && found.filter({ $0.likely }).count == 1 {
+                central.stopScan()
+                startConnecting(peripheral)
+            }
         }
     }
 

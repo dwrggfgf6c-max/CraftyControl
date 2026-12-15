@@ -23,7 +23,6 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(spacing: 24) {
-            Spacer()
             Image(systemName: "dot.radiowaves.left.and.right")
                 .font(.system(size: 64))
                 .foregroundStyle(.green)
@@ -36,18 +35,45 @@ struct ConnectView: View {
             if let err = crafty.lastError {
                 Text(err).foregroundStyle(.red).multilineTextAlignment(.center)
             }
+            if !crafty.found.isEmpty && (crafty.state == .scanning || crafty.state == .idle) {
+                List(crafty.found) { d in
+                    Button {
+                        crafty.connect(to: d.id)
+                    } label: {
+                        HStack {
+                            Image(systemName: d.likely ? "flame" : "dot.radiowaves.right")
+                                .foregroundStyle(d.likely ? .green : .secondary)
+                            VStack(alignment: .leading) {
+                                Text(d.name).foregroundStyle(.primary)
+                                if d.likely {
+                                    Text("pravděpodobně CRAFTY+").font(.caption).foregroundStyle(.green)
+                                }
+                            }
+                            Spacer()
+                            Text("\(d.rssi) dBm").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .frame(maxHeight: 320)
+                Text("Klepnutím na zařízení se připojíte.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if crafty.state == .idle {
                 Button {
-                    crafty.connect()
+                    crafty.scan()
                 } label: {
-                    Label("Připojit CRAFTY+", systemImage: "bolt.horizontal.circle")
+                    Label("Hledat CRAFTY+", systemImage: "magnifyingglass")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             }
+            if crafty.state == .scanning {
+                Button("Zastavit hledání") { crafty.stopScan() }
+            }
             Spacer()
-            Text("Zapněte vaporizér a mějte ho blízko telefonu.")
+            Text("Zapněte vaporizér a mějte ho blízko telefonu. Pokud je připojený k počítači nebo jinému telefonu, nejdřív ho tam odpojte.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
