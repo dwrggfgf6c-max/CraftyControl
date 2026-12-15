@@ -1,0 +1,7 @@
+name: Test runneru
+on: [push]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
