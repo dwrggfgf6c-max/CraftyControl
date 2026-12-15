@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -41,3 +44,10 @@ jobs:
         with:
           name: CraftyControl-ipa-${{ matrix.os }}
           path: CraftyControl.ipa
+
+      - name: Zveřejnění v Releases (stažení bez přihlášení)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "CraftyControl" --notes "Poslední sestavení aplikace. Stáhněte CraftyControl.ipa a nainstalujte přes Sideloadly." --latest
+          gh release upload latest CraftyControl.ipa --clobber
