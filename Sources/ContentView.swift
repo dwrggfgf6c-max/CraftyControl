@@ -97,7 +97,8 @@ struct ControlView: View {
     @EnvironmentObject var crafty: CraftyManager
     @State private var brightness: Double = 100
 
-    private let presets: [Double] = [170, 180, 190, 200, 210]
+    private let presets: [Double] = stride(from: 40.0, through: 210.0, by: 10.0).map { $0 }
+    @State private var showDiag = false
     private let autoOffChoices: [(String, Int)] = [
         ("1 min", 60), ("2 min", 120), ("3 min", 180), ("5 min", 300), ("10 min", 600)
     ]
@@ -131,13 +132,20 @@ struct ControlView: View {
                     Spacer()
                     tempButton("plus", +1)
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(presets, id: \.self) { t in
-                            Button("\(Int(t)) °C") { crafty.setTarget(t) }
-                                .buttonStyle(.bordered)
-                                .tint(Int(t) == Int(crafty.targetTemp ?? 0) ? .green : .gray)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(presets, id: \.self) { t in
+                                Button("\(Int(t)) °C") { crafty.setTarget(t) }
+                                    .buttonStyle(.bordered)
+                                    .tint(Int(t) == Int(crafty.targetTemp ?? 0) ? .green : .gray)
+                                    .id(Int(t))
+                            }
                         }
+                    }
+                    .onAppear {
+                        let t = Int(((crafty.targetTemp ?? 180) / 10).rounded() * 10)
+                        proxy.scrollTo(min(max(t, 40), 210), anchor: .center)
                     }
                 }
             }
@@ -164,7 +172,7 @@ struct ControlView: View {
                 Text("Superbooster je vždy o 15 °C výš než Booster. Maximum je 210 °C.")
             }
 
-            Section("Ohřev") {
+            Section {
                 HStack {
                     Button {
                         crafty.heater(on: true)
@@ -179,14 +187,20 @@ struct ControlView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+            } header: {
+                Text("Ohřev")
+            } footer: {
+                Text("Pokud ohřev nereaguje, podívejte se dole do Diagnostiky, co hlásí řádky Ohřev zap/vyp.")
             }
 
             Section("Nastavení") {
                 VStack(alignment: .leading) {
                     Text("Jas LED: \(Int(brightness)) %")
-                    Slider(value: $brightness, in: 0...100, step: 10) { editing in
-                        if !editing { crafty.setBrightness(Int(brightness)) }
-                    }
+                    Slider(value: $brightness, in: 0...100, step: 10)
+                        .onChange(of: brightness) { v in
+                            // Posílat hned při posunu, ne až po puštění
+                            if Int(v) != crafty.ledBrightness { crafty.setBrightness(Int(v)) }
+                        }
                 }
                 Picker("Automatické vypnutí", selection: Binding(
                     get: { crafty.autoOffSeconds ?? 0 },
@@ -211,6 +225,14 @@ struct ControlView: View {
                                    value: "\(h) h \(crafty.useMinutes.map { "\($0 % 60) min" } ?? "")")
                 }
                 Button("Obnovit údaje") { crafty.refresh() }
+                DisclosureGroup("Diagnostika", isExpanded: $showDiag) {
+                    ForEach(crafty.diagnostics(), id: \.0) { row in
+                        VStack(alignment: .leading) {
+                            Text(row.0).font(.caption.bold())
+                            Text(row.1).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Button("Odpojit", role: .destructive) { crafty.disconnect() }
             }
 

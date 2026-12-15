@@ -24,6 +24,13 @@ enum CraftyUUID {
     static let heaterOn      = make("00000081")
     static let heaterOff     = make("00000091")
     static let useMinutes    = make("000001e3")
+
+    static let names: [CBUUID: String] = [
+        currentTemp: "Aktuální teplota", targetTemp: "Cílová teplota", useHours: "Provozní hodiny",
+        boostOffset: "Booster", firmware: "Firmware", battery: "Baterie",
+        ledBrightness: "Jas LED", autoOff: "Automatické vypnutí", autoOffNow: "Zbývá do vypnutí",
+        firmwareBLE: "Firmware BLE", heaterOn: "Ohřev zap", heaterOff: "Ohřev vyp", useMinutes: "Provozní minuty"
+    ]
 }
 
 @MainActor
@@ -47,6 +54,9 @@ final class CraftyManager: NSObject, ObservableObject {
     @Published var useMinutes: Int?
     @Published var lastError: String?
     @Published var found: [FoundDevice] = []
+    /// Diagnostika: poslední výsledek zápisu pro každou funkci
+    @Published var writeLog: [String: String] = [:]
+    private let savedAutoOffKey = "savedAutoOffSeconds"
 
     struct FoundDevice: Identifiable, Equatable {
         let id: UUID
@@ -149,6 +159,8 @@ final class CraftyManager: NSObject, ObservableObject {
 
     func setAutoOff(_ seconds: Int) {
         autoOffSeconds = seconds
+        // Zapamatovat a posílat při každém připojení
+        UserDefaults.standard.set(seconds, forKey: savedAutoOffKey)
         write(CraftyUUID.autoOff, u16: UInt16(clamping: seconds))
     }
 
@@ -189,18 +201,43 @@ final class CraftyManager: NSObject, ObservableObject {
     }
 
     private func write(_ uuid: CBUUID, bytes: [UInt8]) {
+        let fname = CraftyUUID.names[uuid] ?? uuid.uuidString
         guard let p = peripheral, let c = chars[uuid] else {
-            lastError = "Funkce není na tomto zařízení dostupná."
+            showError("\(fname): funkce není na tomto zařízení dostupná.")
+            writeLog[fname] = "nedostupné"
             return
         }
+        // Stejně jako ostatní ovladače posílat bez potvrzení, pokud to zařízení umí
         let type: CBCharacteristicWriteType =
-            c.properties.contains(.write) ? .withResponse : .withoutResponse
+            c.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         p.writeValue(Data(bytes), for: c, type: type)
+        writeLog[fname] = "odesláno (\(type == .withoutResponse ? "bez potvrzení" : "s potvrzením"))"
         // Po zápisu hodnotu znovu načíst pro kontrolu
         let canRead = c.properties.contains(.read)
-        after(0.4) { [weak self] in
+        after(0.3) { [weak self] in
             guard canRead, let self, let ch = self.chars[uuid] else { return }
             self.peripheral?.readValue(for: ch)
+        }
+    }
+
+    func showError(_ text: String) {
+        lastError = text
+        after(8) { [weak self] in
+            if self?.lastError == text { self?.lastError = nil }
+        }
+    }
+
+    /// Popis vlastností charakteristik pro diagnostiku
+    func diagnostics() -> [(String, String)] {
+        CraftyUUID.names.sorted { $0.value < $1.value }.map { (uuid, name) in
+            guard let c = chars[uuid] else { return (name, "chybí") }
+            var f: [String] = []
+            if c.properties.contains(.read) { f.append("čtení") }
+            if c.properties.contains(.write) { f.append("zápis") }
+            if c.properties.contains(.writeWithoutResponse) { f.append("zápis bez potvrzení") }
+            if c.properties.contains(.notify) { f.append("oznámení") }
+            let log = writeLog[name].map { " · \($0)" } ?? ""
+            return (name, f.joined(separator: ", ") + log)
         }
     }
 
@@ -305,7 +342,7 @@ extension CraftyManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral,
                                     error: Error?) {
         MainActor.assumeIsolated {
-            lastError = "Připojení se nezdařilo: \(error?.localizedDescription ?? "neznámá chyba")"
+            showError("Připojení se nezdařilo: \(error?.localizedDescription ?? "neznámá chyba")")
             reset()
             state = .idle
         }
@@ -335,6 +372,12 @@ extension CraftyManager: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             for c in service.characteristics ?? [] {
                 chars[c.uuid] = c
+                if c.uuid == CraftyUUID.autoOff,
+                   let saved = UserDefaults.standard.object(forKey: savedAutoOffKey) as? Int {
+                    let v = UInt16(clamping: saved)
+                    peripheral.writeValue(Data([UInt8(v & 0xff), UInt8(v >> 8)]), for: c,
+                        type: c.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse)
+                }
                 if c.properties.contains(.notify) || c.properties.contains(.indicate) {
                     peripheral.setNotifyValue(true, for: c)
                 }
@@ -369,10 +412,15 @@ extension CraftyManager: CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic,
                                 error: Error?) {
-        guard let error else { return }
-        let msg = error.localizedDescription
+        let fname = CraftyUUID.names[characteristic.uuid] ?? characteristic.uuid.uuidString
+        let msg = error?.localizedDescription
         MainActor.assumeIsolated {
-            lastError = "Zápis se nezdařil: \(msg)"
+            if let msg {
+                writeLog[fname] = "CHYBA: \(msg)"
+                showError("\(fname): zařízení zápis odmítlo (\(msg)).")
+            } else {
+                writeLog[fname] = "potvrzeno zařízením"
+            }
         }
     }
 }
