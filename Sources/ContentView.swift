@@ -99,6 +99,11 @@ struct ControlView: View {
 
     private let presets: [Double] = stride(from: 40.0, through: 210.0, by: 10.0).map { $0 }
     @State private var showDiag = false
+    @AppStorage("appearance") private var appearance = 0
+    @State private var holdTimer: Timer?
+    @State private var holdStart: Date?
+    @State private var lastSent = Date.distantPast
+    @State private var localTarget: Double?
     private let autoOffChoices: [(String, Int)] = [
         ("1 min", 60), ("2 min", 120), ("3 min", 180), ("5 min", 300), ("10 min", 600)
     ]
@@ -126,7 +131,7 @@ struct ControlView: View {
                 HStack {
                     tempButton("minus", -1)
                     Spacer()
-                    Text(fmt(crafty.targetTemp))
+                    Text(fmt(localTarget ?? crafty.targetTemp))
                         .font(.system(size: 40, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                     Spacer()
@@ -194,6 +199,11 @@ struct ControlView: View {
             }
 
             Section("Nastavení") {
+                Picker("Vzhled", selection: $appearance) {
+                    Text("Podle systému").tag(0)
+                    Text("Světlý").tag(1)
+                    Text("Tmavý").tag(2)
+                }
                 VStack(alignment: .leading) {
                     Text("Jas LED: \(Int(brightness)) %")
                     Slider(value: $brightness, in: 0...100, step: 10)
@@ -247,13 +257,52 @@ struct ControlView: View {
         .refreshable { crafty.refresh() }
     }
 
+    /// Tlačítko +/−: klepnutí = 1 °C, podržení = rychlá plynulá změna
     private func tempButton(_ icon: String, _ delta: Double) -> some View {
-        Button {
-            crafty.setTarget((crafty.targetTemp ?? 180) + delta)
-        } label: {
-            Image(systemName: "\(icon).circle.fill").font(.system(size: 44))
+        Image(systemName: "\(icon).circle.fill")
+            .font(.system(size: 44))
+            .foregroundStyle(Color.accentColor)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if holdStart == nil { startHold(delta) }
+                    }
+                    .onEnded { _ in stopHold() }
+            )
+    }
+
+    private func startHold(_ delta: Double) {
+        holdStart = Date()
+        step(delta)
+        holdTimer?.invalidate()
+        holdTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            Task { @MainActor in
+                guard let start = holdStart else { return }
+                let held = Date().timeIntervalSince(start)
+                guard held > 0.5 else { return }        // krátké klepnutí = jen 1 °C
+                step(held > 2.5 ? delta * 2 : delta)    // po 2,5 s ještě rychleji
+            }
         }
-        .buttonStyle(.borderless)
+    }
+
+    private func step(_ delta: Double) {
+        let current = localTarget ?? crafty.targetTemp ?? 180
+        let t = min(max(current + delta, CraftyManager.minTemp), CraftyManager.maxTemp)
+        localTarget = t
+        // Do vaporizéru posílat nejvýš 3× za sekundu, poslední hodnota se pošle po puštění
+        if Date().timeIntervalSince(lastSent) > 0.33 {
+            crafty.setTarget(t)
+            lastSent = Date()
+        }
+    }
+
+    private func stopHold() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        holdStart = nil
+        if let t = localTarget { crafty.setTarget(t) }
+        localTarget = nil
     }
 
     private func fmt(_ t: Double?) -> String {
