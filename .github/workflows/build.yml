@@ -1,0 +1,39 @@
+name: Sestavit aplikaci
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalace XcodeGen
+        run: brew install xcodegen
+
+      - name: Vytvoření Xcode projektu
+        run: xcodegen generate
+
+      - name: Sestavení (bez podpisu)
+        run: |
+          xcodebuild -project CraftyControl.xcodeproj \
+            -scheme CraftyControl \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Zabalení do IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/CraftyControl.app Payload/
+          zip -qry CraftyControl.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CraftyControl-ipa
+          path: CraftyControl.ipa

@@ -1,0 +1,225 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var crafty: CraftyManager
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if crafty.state == .connected {
+                    ControlView()
+                } else {
+                    ConnectView()
+                }
+            }
+            .navigationTitle("CRAFTY+")
+        }
+    }
+}
+
+// MARK: - Obrazovka připojení
+struct ConnectView: View {
+    @EnvironmentObject var crafty: CraftyManager
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 64))
+                .foregroundStyle(.green)
+            Text(statusText)
+                .font(.title3)
+                .multilineTextAlignment(.center)
+            if crafty.state == .scanning || crafty.state == .connecting {
+                ProgressView()
+            }
+            if let err = crafty.lastError {
+                Text(err).foregroundStyle(.red).multilineTextAlignment(.center)
+            }
+            if crafty.state == .idle {
+                Button {
+                    crafty.connect()
+                } label: {
+                    Label("Připojit CRAFTY+", systemImage: "bolt.horizontal.circle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+            Spacer()
+            Text("Zapněte vaporizér a mějte ho blízko telefonu.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+    }
+
+    private var statusText: String {
+        switch crafty.state {
+        case .bluetoothOff: return "Bluetooth je vypnutý.\nZapněte ho v Ovládacím centru."
+        case .unauthorized: return "Aplikace nemá povolený Bluetooth.\nPovolte ho v Nastavení › Crafty."
+        case .idle: return "Nepřipojeno"
+        case .scanning: return "Hledám CRAFTY+…"
+        case .connecting: return "Připojuji…"
+        case .connected: return "Připojeno"
+        }
+    }
+}
+
+// MARK: - Ovládání
+struct ControlView: View {
+    @EnvironmentObject var crafty: CraftyManager
+    @State private var brightness: Double = 100
+
+    private let presets: [Double] = [170, 180, 190, 200, 210]
+    private let autoOffChoices: [(String, Int)] = [
+        ("1 min", 60), ("2 min", 120), ("3 min", 180), ("5 min", 300), ("10 min", 600)
+    ]
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 6) {
+                    Text(fmt(crafty.currentTemp))
+                        .font(.system(size: 64, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("aktuální teplota")
+                        .foregroundStyle(.secondary)
+                    if let b = crafty.battery {
+                        Label("\(b) %", systemImage: batteryIcon(b))
+                            .foregroundStyle(b <= 20 ? .red : .primary)
+                            .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+
+            Section("Základní teplota") {
+                HStack {
+                    tempButton("minus", -1)
+                    Spacer()
+                    Text(fmt(crafty.targetTemp))
+                        .font(.system(size: 40, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                    Spacer()
+                    tempButton("plus", +1)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(presets, id: \.self) { t in
+                            Button("\(Int(t)) °C") { crafty.setTarget(t) }
+                                .buttonStyle(.bordered)
+                                .tint(Int(t) == Int(crafty.targetTemp ?? 0) ? .green : .gray)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Stepper(value: Binding(
+                    get: { crafty.boostOffset ?? 15 },
+                    set: { crafty.setBoost($0) }
+                ), in: 0...30, step: 1) {
+                    HStack {
+                        Text("Booster")
+                        Spacer()
+                        Text("+\(Int(crafty.boostOffset ?? 15)) °C")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                if let t = crafty.targetTemp, let b = crafty.boostOffset {
+                    LabeledContent("Booster", value: fmt(min(t + b, 210)))
+                    LabeledContent("Superbooster", value: fmt(min(t + b + 15, 210)))
+                }
+            } header: {
+                Text("Booster / Superbooster")
+            } footer: {
+                Text("Superbooster je vždy o 15 °C výš než Booster. Maximum je 210 °C.")
+            }
+
+            Section("Ohřev") {
+                HStack {
+                    Button {
+                        crafty.heater(on: true)
+                    } label: {
+                        Label("Zapnout", systemImage: "flame.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(.orange)
+                    Button {
+                        crafty.heater(on: false)
+                    } label: {
+                        Label("Vypnout", systemImage: "power").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            Section("Nastavení") {
+                VStack(alignment: .leading) {
+                    Text("Jas LED: \(Int(brightness)) %")
+                    Slider(value: $brightness, in: 0...100, step: 10) { editing in
+                        if !editing { crafty.setBrightness(Int(brightness)) }
+                    }
+                }
+                Picker("Automatické vypnutí", selection: Binding(
+                    get: { crafty.autoOffSeconds ?? 0 },
+                    set: { crafty.setAutoOff($0) }
+                )) {
+                    if let s = crafty.autoOffSeconds, !autoOffChoices.contains(where: { $0.1 == s }) {
+                        Text("\(s) s").tag(s)
+                    }
+                    if crafty.autoOffSeconds == nil { Text("–").tag(0) }
+                    ForEach(autoOffChoices, id: \.1) { item in
+                        Text(item.0).tag(item.1)
+                    }
+                }
+            }
+
+            Section("Zařízení") {
+                LabeledContent("Název", value: crafty.deviceName)
+                if let f = crafty.firmware { LabeledContent("Firmware", value: f) }
+                if let f = crafty.firmwareBLE { LabeledContent("Firmware BLE", value: f) }
+                if let h = crafty.useHours {
+                    LabeledContent("Provozní doba",
+                                   value: "\(h) h \(crafty.useMinutes.map { "\($0 % 60) min" } ?? "")")
+                }
+                Button("Obnovit údaje") { crafty.refresh() }
+                Button("Odpojit", role: .destructive) { crafty.disconnect() }
+            }
+
+            if let err = crafty.lastError {
+                Section { Text(err).foregroundStyle(.red) }
+            }
+        }
+        .onAppear { brightness = Double(crafty.ledBrightness ?? 100) }
+        .onChange(of: crafty.ledBrightness) { v in
+            if let v { brightness = Double(v) }
+        }
+        .refreshable { crafty.refresh() }
+    }
+
+    private func tempButton(_ icon: String, _ delta: Double) -> some View {
+        Button {
+            crafty.setTarget((crafty.targetTemp ?? 180) + delta)
+        } label: {
+            Image(systemName: "\(icon).circle.fill").font(.system(size: 44))
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func fmt(_ t: Double?) -> String {
+        guard let t else { return "– °C" }
+        return "\(Int(t.rounded())) °C"
+    }
+
+    private func batteryIcon(_ p: Int) -> String {
+        switch p {
+        case ..<13: return "battery.0"
+        case ..<38: return "battery.25"
+        case ..<63: return "battery.50"
+        case ..<88: return "battery.75"
+        default: return "battery.100"
+        }
+    }
+}

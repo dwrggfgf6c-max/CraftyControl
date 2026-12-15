@@ -1,0 +1,28 @@
+name: CraftyControl
+options:
+  bundleIdPrefix: cz.mara
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  CraftyControl:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cz.mara.craftycontrol
+        PRODUCT_NAME: CraftyControl
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Crafty"
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Aplikace potřebuje Bluetooth pro připojení k vaporizéru CRAFTY+."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
